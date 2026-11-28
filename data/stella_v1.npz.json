@@ -1,0 +1,32 @@
+{
+  "config": {
+    "qmax": 200,
+    "pmax": 200,
+    "seed": 20261128,
+    "frac_train": 0.8,
+    "frac_val": 0.1,
+    "n_t4": 5000,
+    "n_t5": 5000
+  },
+  "content_sha256": "910e40e2563f1050e144a2716ba8d329fe8010b980f14cc573deca11757685c7",
+  "train": {
+    "n": 5315,
+    "identifiable": 1.0
+  },
+  "val": {
+    "n": 664,
+    "identifiable": 1.0
+  },
+  "test_id": {
+    "n": 665,
+    "identifiable": 1.0
+  },
+  "test_t4": {
+    "n": 5000,
+    "identifiable": 1.0
+  },
+  "test_t5": {
+    "n": 5000,
+    "identifiable": 1.0
+  }
+}

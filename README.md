@@ -1,0 +1,61 @@
+# Stella Mesh
+
+The cyclic-cubic classification (Bergen, *Cyclic Cubic Fields and Primitive Cubic Characters: A
+Lean-Verified Classification*, 2026-11-26) built as a neural **mesh**, following *The Classification as
+a Neural Mesh — a design note* (2026-11-27). This repository holds **Variant B** (the relaxed mesh) and the
+recovery benchmark: given local data, output the conjugate character pair {Ψ, Ψ̄}.
+
+**Status:** built and tested. **Not trained.** Training waits on sign-off of [`PROTOCOL.md`](PROTOCOL.md).
+
+## Layout
+
+| File | What it is | Learned? |
+|---|---|---|
+| `stella_mesh/arith.py` | Node alphabets, conductor grammar, fields, a_p, exact Gauss/Jacobi period polynomials | No (exact) |
+| `stella_mesh/oracle.py` | Exact decoder: every field consistent with the observations (ceiling) | No (exact) |
+| `stella_mesh/data.py` | Deterministic dataset builder, two encodings (splitting / polynomial) | No |
+| `stella_mesh/mesh.py` | Variant B mesh: soft digits, complex phases, product assembly, factorizing readout | **Yes** |
+| `stella_mesh/evaluate.py` | Exact recovery, symbolic consistency referee, certified rate, collapse rate | No |
+| `stella_mesh/train.py` | Registered training (refuses without approval) and `--smoke` pipeline check | — |
+| `stella_mesh/report.py` | Applies the protocol's decision rule to the runs | — |
+| `tests/` | 52 tests (answer key, oracle, referee, mesh properties, approval guard) | — |
+
+## Running on your PC
+
+Python 3.10+.
+
+```bash
+git clone https://github.com/travisbergen2/Stella_Mesh.git && cd Stella_Mesh
+git checkout ccr-a6ceb399-g7mwbt
+python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install -r requirements.txt                        # for an NVIDIA GPU, install torch per pytorch.org first
+python -m pytest -q                                    # expect: 52 passed
+python -m stella_mesh.data --out data/stella_v1.npz    # content_sha256 must equal PROTOCOL.md section 3
+python -m stella_mesh.train --task splitting --smoke   # pipeline check, no results written
+```
+
+After `PROTOCOL.md` is approved:
+
+```bash
+for s in 0 1 2; do
+  python -m stella_mesh.train --task splitting  --seed $s
+  python -m stella_mesh.train --task polynomial --seed $s
+done
+python -m stella_mesh.report
+```
+
+On Windows PowerShell: `foreach ($s in 0,1,2) { python -m stella_mesh.train --task splitting --seed $s; python -m stella_mesh.train --task polynomial --seed $s }`.
+
+The GPU is used automatically when `torch.cuda.is_available()`. Measured cost on a 4-core cloud CPU is
+about 1.1 s per training step: roughly 2 h per run, roughly 13 h for all six. A GPU should be much faster,
+but this has not been measured.
+
+## What is verified, and how
+
+- **Answer key** (`arith.py`, `oracle.py`) is checked by tests against two independent constructions. The
+  splitting predicted by the characters equals the root counts mod p of period polynomials built from
+  Gauss/Jacobi sums. The local-to-global Gauss sum assembly equals brute-force sums. Known fields f = 7, 9, 13
+  are reproduced, and discriminants are f²·□. This is tested Python, not a Lean proof.
+- **Relaxation is exact at the vertices:** with one-hot digits, the mesh's readout equals a_p exactly (test).
+- **Peers:** the mesh is permutation-equivariant over nodes (test). No node is privileged.
+- **Ceiling:** the exact decoder identifies 100% of fields in every split, so the data suffices.
