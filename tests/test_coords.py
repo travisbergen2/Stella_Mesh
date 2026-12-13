@@ -150,3 +150,56 @@ def test_edges_and_opposite_pairs():
         assert len(axis) == 1
     axes = {[i for i in range(3) if vecs[e1][i] == 0][0] for e1, _ in Q.OPPOSITE_EDGE_PAIRS}
     assert axes == {0, 1, 2}
+
+
+@pytest.mark.parametrize("base", [2, 3, 4])
+def test_any_base_refines_and_conserves_volume(base):
+    vol = {1: 1, 2: 4, 3: 1}
+    for k in (1, 2, 3):
+        m = (0, 0, 0, -k)
+        kids = Q.children(m, k, base)
+        assert sum(vol[kc] for _, kc, _ in kids) == base ** 3 * vol[k]
+        for c, kc, _ in kids:
+            for x in Q.cell_corners(c, kc):
+                f = [F(xi, base) - mi for xi, mi in zip(x, m)]
+                assert all(0 <= fi <= 1 for fi in f) and sum(f) == k
+
+
+def test_base3_counts_and_centre_flip():
+    vol_counts = {k: Q.kind_counts((c, kc) for c, kc, _ in Q.children((0, 0, 0, -k), k, 3))
+                  for k in (1, 2, 3)}
+    assert vol_counts[1] == {"down_tet": 10, "core": 4, "up_tet": 1}
+    assert vol_counts[2] == {"down_tet": 16, "core": 19, "up_tet": 16}
+    assert vol_counts[3] == {"down_tet": 1, "core": 4, "up_tet": 10}
+    # the centre child of each cell (balanced digit at the cell centroid)
+    for k, centre_level in ((1, 3), (2, 2), (3, 1)):
+        m = (0, 0, 0, -k)
+        _, _, d = Q.address(Q.cell_center(m, k), 1, base=3, balanced=True)
+        kid = [kc for c, kc, b in Q.children(m, k, 3) if b == Q.unbalance(d[0], 3)]
+        assert kid == [centre_level]
+
+
+def test_balanced_ternary_mirror_negates_every_digit():
+    rng = random.Random(3)
+    for _ in range(500):
+        # odd numerators over powers of 2: never on a base-3 cell boundary
+        p = tuple(F(2 * rng.randint(-2000, 2000) + 1, 2 ** 9) for _ in range(3))
+        x = Q.to_quad(p)
+        m, k, d = Q.address(x, 6, base=3, balanced=True)
+        mm, kk, dd = Q.address([-c for c in x], 6, base=3, balanced=True)
+        assert (mm, kk) == Q.mirror(m, k)
+        assert dd == [tuple(-c for c in b) for b in d]
+        cell = (m, k)
+        for n, b in enumerate(d, start=1):
+            cell = [(c, kc) for c, kc, bb in Q.children(*cell, 3) if bb == Q.unbalance(b, 3)][0]
+            assert cell == Q.cell_of([c * 3 ** n for c in x])
+
+
+def test_binary_mirror_is_complement_not_negation():
+    rng = random.Random(4)
+    for _ in range(200):
+        p = tuple(F(3 * rng.randint(-2000, 2000) + 1, 3 ** 7) for _ in range(3))
+        x = Q.to_quad(p)
+        _, _, d = Q.address(x, 5)
+        _, _, dd = Q.address([-c for c in x], 5)
+        assert dd == [tuple(1 - c for c in b) for b in d]

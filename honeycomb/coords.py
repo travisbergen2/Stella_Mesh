@@ -19,7 +19,10 @@ reference tetrahedron, held to the slice x0 + x1 + x2 + x3 = 0.  Then:
   b = floor(2 f) in {0,1}^4 and the child level is 2k - |b|, which gives a
   tetrahedron = 4 tetrahedra + 1 core and a core = 6 cores + 8 tetrahedra.
   So the binary expansions of the four coordinates are, digit by digit, the
-  address of the point down the scale pyramid.
+  address of the point down the scale pyramid.  Any base B works the same way
+  (child level B k - |b|).  Base 3 adds a centre digit: a tetrahedron's
+  centre child is a tetrahedron of the opposite orientation, and in balanced
+  ternary {-1, 0, 1} the mirror acts on every digit as negation.
 
 This is the diagonal slice of the 4-cube grid (the cells are the hypersimplices
 Delta(4,k)); every statement above is checked in tests/test_coords.py against
@@ -100,36 +103,46 @@ def mirror(m: Sequence[int], k: int) -> tuple[tuple[int, ...], int]:
     return tuple(-mi - 1 for mi in m), 4 - k
 
 
-def children(m: Sequence[int], k: int) -> list[tuple[tuple[int, ...], int, tuple[int, ...]]]:
-    """Cells at the next (twice as fine) scale inside cell (m, k).
+def children(m: Sequence[int], k: int, base: int = 2) -> list[tuple[tuple[int, ...], int, tuple[int, ...]]]:
+    """Cells at the next (base times finer) scale inside cell (m, k).
 
-    Returns (child digit vector 2m + b, child level 2k - |b|, b) for every
-    binary digit b in {0,1}^4 whose child level is a solid cell (1, 2 or 3).
+    Returns (child digit vector base*m + b, child level base*k - |b|, b) for
+    every digit b in {0..base-1}^4 whose child level is a solid cell (1, 2, 3).
     """
     out = []
-    for b in itertools.product((0, 1), repeat=4):
-        kc = 2 * k - sum(b)
+    for b in itertools.product(range(base), repeat=4):
+        kc = base * k - sum(b)
         if 1 <= kc <= 3:
-            out.append((tuple(2 * mi + bi for mi, bi in zip(m, b)), kc, b))
+            out.append((tuple(base * mi + bi for mi, bi in zip(m, b)), kc, b))
     return out
 
 
-def address(x: Sequence, depth: int) -> tuple[tuple[int, ...], int, list[tuple[int, ...]]]:
-    """Hierarchical address of point x: top cell (m, k) and `depth` binary digits.
+def address(x: Sequence, depth: int, base: int = 2,
+            balanced: bool = False) -> tuple[tuple[int, ...], int, list[tuple[int, ...]]]:
+    """Hierarchical address of point x: top cell (m, k) and `depth` digits.
 
-    Digit n is floor(2^n x) - 2 floor(2^(n-1) x), i.e. the n-th binary digit of
-    each of the four coordinates.  The cell at scale 2^-n is
-    (floor(2^n x), -sum(floor(2^n x))).
+    Digit n is floor(base^n x) - base * floor(base^(n-1) x), the n-th base-`base`
+    digit of each of the four coordinates; the cell at scale base^-n is
+    (floor(base^n x), -sum(floor(base^n x))).  With balanced=True (odd base
+    only) each digit is shifted by (base-1)/2, e.g. {0,1,2} -> {-1,0,1}.
     """
+    if balanced and base % 2 == 0:
+        raise ValueError("balanced digits need an odd base")
+    shift = (base - 1) // 2 if balanced else 0
     x = [_frac(c) for c in x]
     m, k = cell_of(x)
     digits = []
     prev = m
     for n in range(1, depth + 1):
-        cur = floor_vec([c * 2 ** n for c in x])
-        digits.append(tuple(c - 2 * p for c, p in zip(cur, prev)))
+        cur = floor_vec([c * base ** n for c in x])
+        digits.append(tuple(c - base * p - shift for c, p in zip(cur, prev)))
         prev = cur
     return m, k, digits
+
+
+def unbalance(b: Sequence[int], base: int) -> tuple[int, ...]:
+    """Balanced digit -> ordinary digit {0..base-1}."""
+    return tuple(d + (base - 1) // 2 for d in b)
 
 
 def edge_vector(i: int, j: int) -> tuple[Fraction, ...]:

@@ -30,7 +30,7 @@ recovery benchmark: given local data, output the conjugate character pair {Ψ, �
 | `stella_mesh/report.py` | Applies the protocol's decision rule to the runs | — |
 | `tests/` | 52 tests (answer key, oracle, referee, mesh properties, approval guard) | — |
 | `honeycomb/` | Build 2: honeycomb lattice, HoneycombNet, scale pyramid (16 tests in `tests/test_honeycomb.py`) | **Yes** (net) |
-| `honeycomb/coords.py` | Four-coordinate digit system: cell = floor of 4 coordinates, level 0–3 = corner/down-tet/core/up-tet, binary digits = address down the scale pyramid (13 tests in `tests/test_coords.py`) | No |
+| `honeycomb/coords.py` | Four-coordinate digit system: cell = floor of 4 coordinates, level 0–3 = corner/down-tet/core/up-tet, binary digits = address down the scale pyramid in any base; balanced ternary makes the mirror digit negation (19 tests in `tests/test_coords.py`) | No |
 
 ## Running on your PC
 
@@ -41,7 +41,7 @@ git clone https://github.com/travisbergen2/Stella_Mesh.git && cd Stella_Mesh
 git checkout ccr-a6ceb399-g7mwbt
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt                        # for an NVIDIA GPU, install torch per pytorch.org first
-python -m pytest -q                                    # expect: 81 passed
+python -m pytest -q                                    # expect: 87 passed
 python -m stella_mesh.data --out data/stella_v1.npz    # content_sha256 must equal PROTOCOL.md section 3
 python -m stella_mesh.train --task splitting --smoke   # pipeline check, no results written
 ```
