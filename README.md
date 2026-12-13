@@ -1,5 +1,15 @@
 # Stella Mesh
 
+This repository holds two builds:
+
+1. **Stella Mesh, Variant B** (`stella_mesh/`): the cyclic-cubic recovery benchmark. Protocol: `PROTOCOL.md` (E-SM1).
+2. **Honeycomb Net** (`honeycomb/`): a neural architecture wired as the tetra–core honeycomb of
+   `IMM_HoneycombAlternation.lean`, with the mirror and the scale recursion of `IMM_TetraOctaRecursion.lean`.
+   Intended as a universal architecture. That claim is open, and `PROTOCOL_HONEYCOMB.md` (E-HN1, skeleton)
+   says what would establish it. Built and tested; not trained.
+
+## Build 1 — Stella Mesh, Variant B
+
 The cyclic-cubic classification (Bergen, *Cyclic Cubic Fields and Primitive Cubic Characters: A
 Lean-Verified Classification*, 2026-11-26) built as a neural **mesh**, following *The Classification as
 a Neural Mesh — a design note* (2026-11-27). This repository holds **Variant B** (the relaxed mesh) and the
@@ -19,6 +29,7 @@ recovery benchmark: given local data, output the conjugate character pair {Ψ, �
 | `stella_mesh/train.py` | Registered training (refuses without approval) and `--smoke` pipeline check | — |
 | `stella_mesh/report.py` | Applies the protocol's decision rule to the runs | — |
 | `tests/` | 52 tests (answer key, oracle, referee, mesh properties, approval guard) | — |
+| `honeycomb/` | Build 2: honeycomb lattice, HoneycombNet, scale pyramid (16 tests in `tests/test_honeycomb.py`) | **Yes** (net) |
 
 ## Running on your PC
 
@@ -29,7 +40,7 @@ git clone https://github.com/travisbergen2/Stella_Mesh.git && cd Stella_Mesh
 git checkout ccr-a6ceb399-g7mwbt
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt                        # for an NVIDIA GPU, install torch per pytorch.org first
-python -m pytest -q                                    # expect: 52 passed
+python -m pytest -q                                    # expect: 68 passed
 python -m stella_mesh.data --out data/stella_v1.npz    # content_sha256 must equal PROTOCOL.md section 3
 python -m stella_mesh.train --task splitting --smoke   # pipeline check, no results written
 ```
