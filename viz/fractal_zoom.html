@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IMM fractal zoom</title>
+<meta name="claude:search" content="A zoomable fractal viewer with two modes. The first draws the face-splitting rule of a tetrahedron–octahedron recursion, where every triangle splits into three corner triangles of its own kind and one middle triangle of the other kind, and lets you zoom in or out without end. The second is an escape-time Gaussian iteration in the style of the Mandelbrot set, with a conjugate variant like the tricorn. Dark charcoal ground with red and grey faces.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wght@8..144,400;8..144,600;8..144,800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#1b1b1d;--panel:#242427;--line:#3a3a3f;--ink:#ececee;--dim:#a6a6ad;--red:#e5484d;--core:#d9d9dc}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Roboto Flex",Roboto,system-ui,sans-serif;display:flex;flex-direction:column;overflow-x:clip}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:14px max(16px,3vw) 10px}
+h1{font-size:clamp(24px,3.4vw,34px);line-height:1.05;margin:0;font-weight:800;letter-spacing:-.01em}
+nav{display:flex;gap:6px;margin-inline-start:auto}
+button,select{font:inherit;font-size:16px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 16px;cursor:pointer}
+button:hover,select:hover{border-color:#5a5a62}
+button:focus-visible,select:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+button[aria-pressed=true]{background:var(--ink);color:#111;border-color:var(--ink)}
+#stage{position:relative;flex:1 1 auto;min-height:320px;touch-action:none;cursor:grab;overflow:hidden;background:#0c0c0d}
+#stage.drag{cursor:grabbing}
+#stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#hud{position:absolute;left:12px;bottom:12px;right:12px;pointer-events:none;display:flex;flex-wrap:wrap;gap:6px 14px;font-size:14px;color:#f2f2f4;text-shadow:0 1px 3px #000}
+#hud b{font-weight:600;font-variant-numeric:tabular-nums}
+#msg{color:#ffb3b5}
+#bar{display:flex;flex-wrap:wrap;gap:8px;padding:10px max(16px,3vw);align-items:center}
+#bar .sp{flex:1}
+#about{padding:4px max(16px,3vw) 16px;color:var(--dim);font-size:15px;max-width:1240px}
+#about p{margin:.3em 0;max-width:75ch}
+#about b{color:var(--ink);font-weight:600}
+.key{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-inline-end:5px}
+details summary{cursor:pointer;color:var(--ink);min-height:32px;display:flex;align-items:center}
+[hidden]{display:none!important}
+@media (max-width:560px){nav{margin-inline-start:0;width:100%}nav button{flex:1}#bar button{padding:0 12px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>IMM fractal zoom</h1>
+  <nav aria-label="Mode">
+    <button id="mRec" aria-pressed="true">Recursion</button>
+    <button id="mGau" aria-pressed="false">Gaussian iteration</button>
+  </nav>
+</header>
+
+<div id="stage" tabindex="0" aria-label="Fractal view. Drag to pan, scroll or pinch to zoom, double-click to zoom in.">
+  <canvas id="gl"></canvas>
+  <canvas id="cv" hidden></canvas>
+  <div id="hud"><span id="r1"></span><span id="r2"></span><span id="msg"></span></div>
+</div>
+
+<div id="bar">
+  <button id="zOut" aria-label="Zoom out">−</button>
+  <button id="zIn" aria-label="Zoom in">+</button>
+  <button id="aIn" aria-pressed="false">Auto zoom in</button>
+  <button id="aOut" aria-pressed="false">Auto zoom out</button>
+  <select id="map" aria-label="Iteration" hidden>
+    <option value="0">z² + c</option>
+    <option value="1">conj(z)² + c</option>
+  </select>
+  <button id="anch" aria-pressed="true" hidden>Anchors</button>
+  <span class="sp"></span>
+  <button id="reset">Reset</button>
+</div>
+
+<section id="about">
+  <div id="aboutRec">
+    <p><span class="key" style="background:var(--red)"></span><b>Red: tetrahedron faces.</b> <span class="key" style="background:#3b3b40;border:1px solid #666"></span><b>Charcoal: core faces.</b> Both kinds are shown at every scale at once. Coarse generations show through finer ones, so a point's colour records its whole chain of parent triangles.</p>
+    <details><summary>Where this comes from in the papers</summary>
+      <p><b>The rule.</b> In <i>IMM.TetraOctaRecursion</i>, a tetrahedron is 4 half-size tetrahedra plus 1 core, and a core is 6 half-size cores plus 8 tetrahedra. Read on one face, both rules say the same thing: the triangle splits into <b>3 corner triangles of its own kind and 1 middle triangle of the other kind</b>, each half the size. A script checked this on the file's coordinates (<code>tetraA</code>, <code>core</code>): every corner triangle is a face of a same-kind child, and every middle triangle is a face of an other-kind child.</p>
+      <p><b>Why the zoom never ends.</b> The middle child is always inverted, so a triangle's kind is the same as its orientation, at every generation: point-up means tetrahedron, point-down means core. That is the honeycomb alternation (every tetrahedron face meets a core face), seen in the plane and repeated at every scale. Halving the scale (<code>octahedral_child_scale_is_half</code>) maps the pattern exactly onto itself. The viewer keeps its position as an exact binary number, so you can zoom in or out as far as you like with no loss of precision.</p>
+      <p><b>Scope.</b> This is a flat drawing of the face rule, not a 3D slice of the packing. The colour blend across generations is a display choice.</p>
+    </details>
+  </div>
+  <div id="aboutGau" hidden>
+    <p>The papers' Gaussian pair arithmetic (<code>IMM.GaussianPair</code>: multiplication and <code>conj</code>), run as an escape-time iteration from z = 0. <b>z² + c</b> is the classical Mandelbrot iteration. <b>conj(z)² + c</b> puts the papers' conjugation into each step; this map is known as the tricorn. Black points stayed bounded for the whole step budget.</p>
+    <details><summary>Colour, anchors and limits</summary>
+      <p><b>Colour</b> uses the papers' window map from <i>IMM.NumberlineCompression</i>, 2 + (4/π)·arctan(x). It sends the unbounded escape count into the window (0, 4), centred on the view's median, so contrast holds at any depth.</p>
+      <p><b>Anchors</b> mark the papers' Gaussian points i, 1+i, 2+i and their conjugates. The label beside each one is computed live for the selected map: the step where |z| passes 2, or "bounded" if it stays bounded for 2000 steps.</p>
+      <p><b>Limit.</b> This mode uses 64-bit floats, so it stops at about 10¹³× zoom. Going deeper needs arbitrary-precision arithmetic, which isn't built here. The Recursion mode has no such limit.</p>
+    </details>
+  </div>
+</section>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const stage = $('stage'), glc = $('gl'), cv = $('cv'), ctx = cv.getContext('2d');
+let mode = 'rec', auto = 0, W = 1, H = 1, dpr = 1;
+
+/* ================= Recursion mode (WebGL, exact position) ================= */
+const FB = 24n, K = 14n, PER = 1n << (K + FB), RT3 = Math.sqrt(3);
+const A0 = () => ({U: (4096n << FB) / 3n + (1n << (FB - 1n)), V: (4096n << FB) / 3n, s: 1.5, g: 0});
+let A = A0();
+const fix = x => BigInt(Math.round(x * 16777216));
+const toLat = (dx, dy) => { const y = -dy; return [dx - y / RT3, 2 * y / RT3]; }; // cartesian (y down) -> lattice
+function aNorm() {
+  while (A.s < 1) { A.s *= 2; A.U *= 2n; A.V *= 2n; A.g++; }
+  while (A.s >= 2) { A.s /= 2; A.U >>= 1n; A.V >>= 1n; A.g--; }
+}
+function aPan(dx, dy) { // css px
+  const [u, v] = toLat(dx * dpr * A.s, dy * dpr * A.s);
+  A.U -= fix(u); A.V -= fix(v);
+}
+function aZoom(f, x, y) { // zoom by f about css offset (x,y) from centre
+  const [u, v] = toLat(x * dpr * A.s, y * dpr * A.s);
+  A.U += fix(u * (1 - 1 / f)); A.V += fix(v * (1 - 1 / f));
+  A.s /= f; aNorm();
+}
+const gl = glc.getContext('webgl', {antialias: false});
+let prog, uC, uS, uR, uD;
+if (gl) {
+  const vs = 'attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
+  const fs = `precision highp float;
+uniform vec2 C;uniform float S;uniform vec2 R;uniform float D;
+void main(){
+  vec2 d=(gl_FragCoord.xy-R*.5)*S;
+  vec2 q=C+vec2(d.x-d.y*0.5773503,d.y*1.1547005);
+  vec3 col=vec3(.13,.13,.14);
+  vec3 up=vec3(.898,.282,.302), dn=vec3(.20,.20,.22), ln=vec3(.85,.85,.86);
+  float line=0.;
+  for(int k=14;k>=0;k--){
+    float sc=exp2(float(k));
+    vec2 f=fract(q/sc);
+    float t=f.x+f.y;
+    float L=sc/S;
+    float w=smoothstep(3.5*D,40.*D,L);
+    col=mix(col,t<1.?up:dn,.5*w);
+    float g=fract(t);
+    float e=min(min(min(f.x,1.-f.x),min(f.y,1.-f.y)),min(g,1.-g))*sc*.8660254/S;
+    float a=(1.-smoothstep(.35*D,1.3*D,e))*smoothstep(10.*D,90.*D,L)*(.35+.45*smoothstep(90.*D,900.*D,L));
+    line=max(line,a);
+  }
+  gl_FragColor=vec4(mix(col,ln,line*.75),1.);
+}`;
+  const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); return o; };
+  prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(prog); gl.useProgram(prog);
+  const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  uC = gl.getUniformLocation(prog, 'C'); uS = gl.getUniformLocation(prog, 'S');
+  uR = gl.getUniformLocation(prog, 'R'); uD = gl.getUniformLocation(prog, 'D');
+}
+const md = (a) => Number(((a % PER) + PER) % PER) / 16777216;
+function aDraw() {
+  const depth = A.g + Math.log2(1.5 / A.s);
+  $('r1').innerHTML = `Zoom <b>2<sup>${depth.toFixed(2)}</sup></b>`;
+  $('r2').innerHTML = `<b>${Math.floor(depth)}</b> halvings of scale from the start`;
+  if (!gl) { $('msg').textContent = 'WebGL is off in this browser, so the Recursion view cannot draw.'; return; }
+  gl.viewport(0, 0, glc.width, glc.height);
+  gl.uniform2f(uC, md(A.U), md(A.V)); gl.uniform1f(uS, A.s);
+  gl.uniform2f(uR, glc.width, glc.height); gl.uniform1f(uD, dpr);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+/* ================= Gaussian iteration mode (CPU workers, float64) ================= */
+const RESET = [{cx: -0.6, cy: 0, span: 3.4}, {cx: -0.35, cy: 0, span: 3.7}];
+const TARGET = [[-0.743643887037158704752191506114774, 0.131825904205311970493132056385139],
+                [0.25557653833020866, 0.5328099467705475]];
+let B = {cx: -0.6, cy: 0, sc: 0.005, map: 0, tgt: null}, showAnch = true;
+function bReset() { const r = RESET[B.map]; B.cx = r.cx; B.cy = r.cy; B.sc = Math.max(r.span / W, r.span * 0.78 / H); B.tgt = null; }
+const sc0 = () => Math.max(RESET[B.map].span / W, RESET[B.map].span * 0.78 / H);
+const minSc = () => 3e-15 * Math.max(1, Math.abs(B.cx), Math.abs(B.cy));
+function bPan(dx, dy) { B.cx -= dx * B.sc; B.cy += dy * B.sc; B.tgt = null; }
+function bZoom(f, x, y) {
+  let ns = B.sc / f;
+  if (ns < minSc()) { ns = minSc(); $('msg').textContent = 'Float64 precision limit reached (about 10¹³×).'; if (auto > 0) setAuto(0); }
+  else $('msg').textContent = '';
+  f = B.sc / ns;
+  B.cx += x * B.sc * (1 - 1 / f); B.cy -= y * B.sc * (1 - 1 / f); B.sc = ns;
+}
+const wsrc = `onmessage=e=>{const d=e.data;const n=d.r1-d.r0,out=new Float32Array(d.w*n);let i=0;
+for(let r=d.r0;r<d.r1;r++){const ci=d.y0-r*d.dy;for(let c=0;c<d.w;c++){const cr=d.x0+c*d.dx;
+if(!d.conj){const q=(cr-.25)*(cr-.25)+ci*ci;if(q*(q+cr-.25)<.25*ci*ci||(cr+1)*(cr+1)+ci*ci<.0625){out[i++]=-1;continue}}
+let x=0,y=0,x2=0,y2=0,k=0;const m=d.max;
+if(d.conj){while(k<m&&x2+y2<=256){y=-2*x*y+ci;x=x2-y2+cr;x2=x*x;y2=y*y;k++}}
+else{while(k<m&&x2+y2<=256){y=2*x*y+ci;x=x2-y2+cr;x2=x*x;y2=y*y;k++}}
+out[i++]=k>=m?-1:k+1-Math.log2(.5*Math.log(x2+y2))}}
+postMessage({id:d.id,r0:d.r0,out},[out.buffer])}`;
+const wurl = URL.createObjectURL(new Blob([wsrc], {type: 'text/javascript'}));
+const NW = Math.min(6, Math.max(2, navigator.hardwareConcurrency || 2));
+const workers = [];
+try { for (let i = 0; i < NW; i++) workers.push(new Worker(wurl)); } catch (e) { /* handled below */ }
+const idle = workers.slice();
+let job = null, jobId = 0, img = null, imgView = null, fullTimer = 0, dirty = true;
+const off = document.createElement('canvas'), octx = off.getContext('2d');
+const PAL = [[0, [30, 30, 34]], [.3, [62, 62, 70]], [.55, [150, 150, 158]], [.75, [229, 72, 77]], [.9, [246, 200, 196]], [1, [255, 255, 255]]];
+function pal(t) {
+  for (let i = 1; i < PAL.length; i++) if (t <= PAL[i][0]) {
+    const [a, ca] = PAL[i - 1], [b, cb] = PAL[i], u = (t - a) / (b - a);
+    return [ca[0] + (cb[0] - ca[0]) * u, ca[1] + (cb[1] - ca[1]) * u, ca[2] + (cb[2] - ca[2]) * u];
+  }
+  return PAL[PAL.length - 1][1];
+}
+const windowMap = x => 2 + (4 / Math.PI) * Math.atan(x); // IMM.NumberlineCompression.windowMap
+function maxIt() { return Math.round(Math.min(6000, 220 + 110 * Math.log2(1 + sc0() / B.sc))); }
+function startJob(q) { // q = device px per css px
+  const w = Math.max(8, Math.round(W * q)), h = Math.max(8, Math.round(H * q));
+  const view = {cx: B.cx, cy: B.cy, sc: B.sc, w, h, cw: W, ch: H, map: B.map};
+  const dx = B.sc * W / w;
+  job = {id: ++jobId, view, mu: new Float32Array(w * h), next: 0, done: 0, rows: Math.max(4, Math.ceil(h / 24)), q,
+         base: {x0: B.cx - W * B.sc / 2 + dx / 2, y0: B.cy + H * B.sc / 2 - dx / 2, dx, dy: dx, w, max: maxIt(), conj: B.map === 1}};
+  pump();
+}
+function pump() {
+  while (job && idle.length && job.next < job.view.h) {
+    const r0 = job.next, r1 = Math.min(job.view.h, r0 + job.rows); job.next = r1;
+    const wk = idle.pop();
+    wk.postMessage(Object.assign({id: job.id, r0, r1}, job.base));
+  }
+}
+for (const wk of workers) wk.onmessage = e => {
+  idle.push(wk);
+  const d = e.data;
+  if (job && d.id === job.id) {
+    job.mu.set(d.out, d.r0 * job.view.w); job.done += d.out.length / job.view.w;
+    if (job.done >= job.view.h) finish(job); else if (job.q > 0.6) $('msg').textContent = `Rendering ${Math.round(100 * job.done / job.view.h)}%`;
+  }
+  pump();
+};
+function finish(j) {
+  const {w, h} = j.view, mu = j.mu, esc = [];
+  const stride = Math.max(1, Math.floor(mu.length / 40000));
+  for (let i = 0; i < mu.length; i += stride) if (mu[i] >= 0) esc.push(mu[i]);
+  esc.sort((a, b) => a - b);
+  const med = esc.length ? esc[esc.length >> 1] : 0;
+  const dev = esc.length ? esc.map(v => Math.abs(v - med)).sort((a, b) => a - b)[esc.length >> 1] : 1;
+  const sig = 1.6 * dev + 0.75;
+  off.width = w; off.height = h;
+  const id = octx.createImageData(w, h), px = id.data;
+  for (let i = 0, o = 0; i < mu.length; i++, o += 4) {
+    const m = mu[i];
+    let c;
+    if (m < 0) c = [8, 8, 9];
+    else { c = pal(windowMap((m - med) / sig) / 4); const sh = .9 + .1 * Math.cos(m * .55); c = [c[0] * sh, c[1] * sh, c[2] * sh]; }
+    px[o] = c[0]; px[o + 1] = c[1]; px[o + 2] = c[2]; px[o + 3] = 255;
+  }
+  octx.putImageData(id, 0, 0);
+  img = off; imgView = j.view; job = null;
+  if (j.q > 0.6) $('msg').textContent = '';
+  dirty = true;
+}
+function bRequest() { // called after every view change
+  clearTimeout(fullTimer);
+  if (!workers.length) { $('msg').textContent = 'Web Workers are off in this browser, so this mode cannot render.'; return; }
+  if (!job || job.q > 0.6) startJob(auto ? 0.5 : 0.35);
+  if (!auto) fullTimer = setTimeout(() => startJob(Math.min(dpr, 2)), 180);
+}
+const ANCH = [['i', 0, 1], ['−i', 0, -1], ['1+i', 1, 1], ['1−i', 1, -1], ['2+i', 2, 1], ['2−i', 2, -1]];
+function escapeStep(cr, ci, conj) {
+  let x = 0, y = 0;
+  for (let k = 1; k <= 2000; k++) {
+    const nx = x * x - y * y + cr, ny = (conj ? -2 : 2) * x * y + ci; x = nx; y = ny;
+    if (x * x + y * y > 4) return 'escapes at step ' + k;
+  }
+  return 'bounded for 2000 steps';
+}
+function bDraw() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#0c0c0d'; ctx.fillRect(0, 0, W, H);
+  if (img && imgView) {
+    const v = imgView, k = v.sc / B.sc;
+    const x = (v.cx - v.cw * v.sc / 2 - (B.cx - W * B.sc / 2)) / B.sc;
+    const y = ((B.cy + H * B.sc / 2) - (v.cy + v.ch * v.sc / 2)) / B.sc;
+    ctx.imageSmoothingEnabled = k < 4;
+    if (v.map === B.map) ctx.drawImage(img, x, y, v.cw * k, v.ch * k);
+  }
+  if (showAnch) {
+    ctx.font = '600 13px "Roboto Flex",system-ui,sans-serif'; ctx.textBaseline = 'middle';
+    for (const [n, re, im] of ANCH) {
+      const x = (re - B.cx) / B.sc + W / 2, y = (B.cy - im) / B.sc + H / 2;
+      if (x < -50 || y < -20 || x > W + 50 || y > H + 20) continue;
+      ctx.beginPath(); ctx.arc(x, y, 5, 0, 7); ctx.fillStyle = '#e5484d'; ctx.fill();
+      ctx.lineWidth = 2; ctx.strokeStyle = '#fff'; ctx.stroke();
+      const t = n + ' · ' + escapeStep(re, im, B.map === 1);
+      const tw = ctx.measureText(t).width, lx = (re < 1 && x - tw - 12 > 0) || x + tw + 18 > W ? x - tw - 12 : x + 10;
+      ctx.fillStyle = 'rgba(12,12,13,.78)'; ctx.fillRect(lx - 4, y - 11, tw + 8, 22);
+      ctx.fillStyle = '#f2f2f4'; ctx.fillText(t, lx, y);
+    }
+  }
+  const z = sc0() / B.sc;
+  $('r1').innerHTML = `Zoom <b>${z < 1e4 ? z.toFixed(z < 10 ? 2 : 0) : z.toExponential(2)}×</b>`;
+  $('r2').innerHTML = `Steps <b>${maxIt()}</b> · centre <b>${B.cx.toPrecision(15)} ${B.cy < 0 ? '−' : '+'} ${Math.abs(B.cy).toPrecision(15)}i</b>`;
+}
+
+/* ================= Shared view plumbing ================= */
+function pan(dx, dy) { mode === 'rec' ? aPan(dx, dy) : bPan(dx, dy); changed(); }
+function zoom(f, x = 0, y = 0) { mode === 'rec' ? aZoom(f, x, y) : bZoom(f, x, y); changed(); }
+function changed() { dirty = true; if (mode === 'gau') bRequest(); }
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const r = stage.getBoundingClientRect(); const oldW = W;
+  W = Math.max(1, r.width); H = Math.max(1, r.height);
+  glc.width = Math.round(W * dpr); glc.height = Math.round(H * dpr);
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  if (oldW === 1) bReset();
+  changed();
+}
+const ro = new ResizeObserver(resize); ro.observe(stage);
+
+const pts = new Map(); let pinch = null, moved = 0;
+stage.addEventListener('pointerdown', e => { stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); stage.classList.add('drag'); moved = 0; if (pts.size === 2) pinch = null; });
+stage.addEventListener('pointermove', e => {
+  if (!pts.has(e.pointerId)) return;
+  const prev = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
+  if (pts.size === 1) { pan(e.clientX - prev[0], e.clientY - prev[1]); moved += Math.abs(e.clientX - prev[0]) + Math.abs(e.clientY - prev[1]); return; }
+  const [a, b] = [...pts.values()], r = stage.getBoundingClientRect();
+  const mx = (a[0] + b[0]) / 2 - r.left - W / 2, my = (a[1] + b[1]) / 2 - r.top - H / 2, dist = Math.hypot(a[0] - b[0], a[1] - b[1]);
+  if (pinch) { pan(mx - pinch.mx, my - pinch.my); if (dist > 0 && pinch.d > 0) zoom(dist / pinch.d, mx, my); }
+  pinch = {mx, my, d: dist};
+});
+const up = e => { pts.delete(e.pointerId); pinch = null; if (!pts.size) stage.classList.remove('drag'); };
+stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
+stage.addEventListener('wheel', e => {
+  e.preventDefault(); const r = stage.getBoundingClientRect();
+  const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+  zoom(Math.exp(-dy * 0.0018), e.clientX - r.left - W / 2, e.clientY - r.top - H / 2);
+}, {passive: false});
+stage.addEventListener('dblclick', e => { const r = stage.getBoundingClientRect(); zoom(e.shiftKey ? 0.5 : 2, e.clientX - r.left - W / 2, e.clientY - r.top - H / 2); });
+stage.addEventListener('keydown', e => {
+  const k = {'+': () => zoom(1.5), '=': () => zoom(1.5), '-': () => zoom(1 / 1.5), ArrowLeft: () => pan(40, 0), ArrowRight: () => pan(-40, 0), ArrowUp: () => pan(0, 40), ArrowDown: () => pan(0, -40)}[e.key];
+  if (k) { e.preventDefault(); k(); }
+});
+
+function setAuto(d) {
+  auto = d; $('aIn').setAttribute('aria-pressed', d > 0); $('aOut').setAttribute('aria-pressed', d < 0);
+  if (mode === 'gau' && d > 0 && sc0() / B.sc < 4 && !B.tgt) B.tgt = TARGET[B.map];
+  changed();
+}
+$('aIn').onclick = () => setAuto(auto > 0 ? 0 : 1);
+$('aOut').onclick = () => setAuto(auto < 0 ? 0 : -1);
+$('zIn').onclick = () => zoom(2);
+$('zOut').onclick = () => zoom(0.5);
+$('reset').onclick = () => { setAuto(0); $('msg').textContent = ''; if (mode === 'rec') A = A0(); else bReset(); changed(); };
+$('map').onchange = () => { B.map = +$('map').value; img = null; bReset(); setAuto(0); changed(); };
+$('anch').onclick = () => { showAnch = !showAnch; $('anch').setAttribute('aria-pressed', showAnch); dirty = true; };
+function setMode(m) {
+  mode = m; setAuto(0); $('msg').textContent = '';
+  const r = m === 'rec';
+  $('mRec').setAttribute('aria-pressed', r); $('mGau').setAttribute('aria-pressed', !r);
+  glc.hidden = !r; cv.hidden = r; $('map').hidden = r; $('anch').hidden = r;
+  $('aboutRec').hidden = !r; $('aboutGau').hidden = r;
+  changed();
+}
+$('mRec').onclick = () => setMode('rec');
+$('mGau').onclick = () => setMode('gau');
+
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+let last = performance.now();
+function frame(t) {
+  const dt = Math.min(0.1, (t - last) / 1000); last = t;
+  if (auto) {
+    const rate = still.matches ? 0.25 : 1;
+    if (mode === 'gau' && B.tgt) {
+      const tx = (B.tgt[0] - B.cx) / B.sc, ty = (B.cy - B.tgt[1]) / B.sc, k = Math.min(1, dt * 2.5);
+      if (Math.hypot(tx, ty) < 0.5) { B.cx = B.tgt[0]; B.cy = B.tgt[1]; } else { B.cx += tx * k * B.sc; B.cy -= ty * k * B.sc; }
+    }
+    zoom(Math.pow(2, auto * rate * dt / 1.6));
+  }
+  if (dirty) { dirty = false; mode === 'rec' ? aDraw() : bDraw(); }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
