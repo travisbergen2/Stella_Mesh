@@ -32,6 +32,7 @@ recovery benchmark: given local data, output the conjugate character pair {Ψ, �
 | `honeycomb/` | Build 2: honeycomb lattice, HoneycombNet, scale pyramid (16 tests in `tests/test_honeycomb.py`) | **Yes** (net) |
 | `honeycomb/coords.py` | Four-coordinate digit system: cell = floor of 4 coordinates, level 0–3 = corner/down-tet/core/up-tet, binary digits = address down the scale pyramid in any base; balanced ternary makes the mirror digit negation (19 tests in `tests/test_coords.py`) | No |
 | `honeycomb/window.py` | Observer window: plane → square (0,4)², anchor "today" at (2,2) = 0.00; one continuous scale coordinate (super-logarithm: one exponential scale = shift of 1, no seams), so the observer never sees a level change (11 tests in `tests/test_window.py`) | No |
+| `honeycomb/cycle.py` | Perspective → expectation → action → new perspective, batched in torch: re-anchors today at (2,2) every cycle, blind to the level and size of the data (6 tests in `tests/test_cycle.py`) | No |
 
 ## Running on your PC
 
@@ -42,7 +43,7 @@ git clone https://github.com/travisbergen2/Stella_Mesh.git && cd Stella_Mesh
 git checkout ccr-a6ceb399-g7mwbt
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt                        # for an NVIDIA GPU, install torch per pytorch.org first
-python -m pytest -q                                    # expect: 98 passed
+python -m pytest -q                                    # expect: 104 passed
 python -m stella_mesh.data --out data/stella_v1.npz    # content_sha256 must equal PROTOCOL.md section 3
 python -m stella_mesh.train --task splitting --smoke   # pipeline check, no results written
 ```
