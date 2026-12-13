@@ -1,35 +1,52 @@
 """Observer window: the whole plane compressed into the square (0,4) x (0,4).
 
-Reading of the design (Travis, 2026-12-13): "0.00 is a label; (2,2) = 0.00
-today; everything is compressed between 0-4, squeezing out into decimals and
-hyperoperations; the numbers go forever in all directions."
+Design (Travis, 2026-12-13):
+  "0.00 is a label; (2,2) = 0.00 today; everything is compressed between 0-4,
+   squeezing out into decimals and hyperoperations; the numbers go forever in
+   all directions."
+  "1 step is selected at a time and each selection burns the remaining
+   choices"; "it should never notice it is going from scale to scale";
+  the selection is made by the observer window.
 
-Pieces, each already in the Lean files:
+Pieces already in the Lean files:
 * windowMap W(x) = 2 + (4/pi) arctan x sends the real line into (0,4), W(0)=2
   (IMM_NumberlineCompression: windowMap_zero, windowMap_mem_window);
-* the anchor (2,2) has tail 0 (IMM_InformationManifold: anchor_tail_at_anchor),
-  so the point labelled 0.00 is "today", and every other label is a signed
-  displacement from it;
-* a ResolutionWindow carries a resolution, here a number of decimals;
-* a RenderedScalar carries an OperationLevel, here the hyperoperation level.
+* the anchor (2,2) has tail 0 (IMM_InformationManifold: anchor_tail_at_anchor):
+  the point labelled 0.00 is "today", every other label is a displacement;
+* ResolutionWindow.resolution: here the number of decimals.
 
-The rule that ties them together (the part that is a choice, made here):
-* a complex value z is read relative to the anchor and a scale set by the
-  whole system: d = (z - anchor) / scale;
-* both coordinates are compressed with W, so (re, im) -> (W(re), W(im)) and
-  d = 0 lands on (2,2);
-* with p decimals, a unit step at x is still visible while W'(x) >= 10^-p,
-  i.e. |x| <= R_p = sqrt(4 / (pi 10^-p) - 1)  (R_2 ~ 11.2);
-* when a coordinate is beyond R_p the observer goes up one level: both
-  coordinates are replaced by L(x) = sign(x) log(1 + |x|) and the test repeats.
-  Each level is one logarithm, the inverse of one exponentiation, so the level
-  counts how many exponentials tall the value is: a tetration height.
-  Resolution is the price: at level n a visible step is a step of the n-times
-  logged value, a ratio, not an amount.
+The scale coordinate (the part chosen here)
+-------------------------------------------
+    sigma(r) = r                    for 0 <= r <= 1
+    sigma(r) = 1 + sigma(log r)     for r > 1
+    s(x)     = sign(x) * sigma(|x|)
 
-Symmetries (tested): W(-x) = 4 - W(x), so the mirror x -> -x is w -> 4 - w, the
-same reflection about 2 as the honeycomb level mirror k -> 4 - k; conjugation
-flips only the imaginary window coordinate; L is odd, so levels respect both.
+sigma is the linear-approximation super-logarithm (it appears in level-index
+arithmetic).  It satisfies the Abel equation
+    sigma(exp r) = sigma(r) + 1      for every r > 0,
+so moving up one exponential scale is a shift of exactly 1 in s.  sigma is
+continuous with a continuous slope at every seam 1, e, e^e, ..., so nothing in
+the reading jumps or kinks where one scale hands over to the next: the
+observer is never told which scale it is on.  The scale is still recoverable
+as floor(s) (`hidden_scale`), but the reading does not show it.
+
+Each unit of s is one step; as s grows, everything below it is squeezed into
+less and less of the window (one step at 2 decimals is 0.10 of window near
+s = 3.4 and 0.01 near s = 11): the passed choices are burned, in the sense that
+the window can no longer resolve them.
+
+The observer window selects: the reading is taken relative to its anchor
+("today") and its scale, both set by the whole system.
+
+Reading:  w = (W(s(re d)), W(s(im d))),  d = (z - anchor) / scale.
+
+Symmetries (tested): s and W are odd about 0 / 2, so the mirror z -> -z is
+w -> 4 - w (the same reflection about 2 as the honeycomb mirror k -> 4 - k),
+and conjugation flips only the imaginary window coordinate.
+
+Scope: the coordinate is applied to the real and imaginary parts separately.
+An Abel function for the complex tower z -> (2+i)^z (whose iterates converge to
+a fixed point) is a different object and is not built here.
 """
 from __future__ import annotations
 
@@ -49,53 +66,71 @@ def W_inv(w: float) -> float:
     return math.tan(math.pi * (w - CENTRE) / 4.0)
 
 
-def L(x: float) -> float:
-    """One level up: odd, fixes 0, inverse of E."""
-    return math.copysign(math.log1p(abs(x)), x)
+def sigma(r: float) -> float:
+    if r < 0:
+        raise ValueError("sigma takes r >= 0")
+    k = 0
+    while r > 1.0:
+        r, k = math.log(r), k + 1
+    return k + r
 
 
-def E(y: float) -> float:
-    """One level down: inverse of L."""
-    return math.copysign(math.expm1(abs(y)), y)
+def sigma_inv(t: float) -> float:
+    if t < 0:
+        raise ValueError("sigma_inv takes t >= 0")
+    k = math.floor(t) if t > 1 else 0
+    r = t - k
+    for _ in range(k):
+        r = math.exp(r)          # OverflowError past float range
+    return r
 
 
-def visible_radius(decimals: int) -> float:
-    """Largest |x| at which a unit step still moves W by at least 10^-decimals."""
-    return math.sqrt(4.0 / (math.pi * 10.0 ** -decimals) - 1.0)
+def s(x: float) -> float:
+    return math.copysign(sigma(abs(x)), x)
+
+
+def s_inv(t: float) -> float:
+    return math.copysign(sigma_inv(abs(t)), t)
+
+
+def hidden_scale(x: float) -> int:
+    """Which exponential scale x is on. Internal only; not part of a reading."""
+    return math.floor(sigma(abs(x)))
 
 
 @dataclass(frozen=True)
 class Reading:
-    level: int          # hyperoperation level (number of logs taken)
-    w_re: float         # window coordinate in (0,4), rounded to `decimals`
+    w_re: float
     w_im: float
     decimals: int
 
     def label(self) -> str:
         f = f"{{:.{self.decimals}f}}"
-        return f"L{self.level} ({f.format(self.w_re)}, {f.format(self.w_im)})"
+        return f"({f.format(self.w_re)}, {f.format(self.w_im)})"
 
 
 @dataclass(frozen=True)
 class Observer:
-    anchor: complex = 0j      # "today": the value read as (2,2), label 0.00
+    anchor: complex = 0j      # "today": read as (2,2), label 0.00
     scale: float = 1.0        # set by the whole system (e.g. its spread)
     decimals: int = 2
 
-    def read(self, z: complex, level: int = 0) -> Reading:
-        """Compress z. `level` > 0 means z is given already logged that many times."""
-        d = (complex(z) - self.anchor) / self.scale if level == 0 else complex(z)
-        x, y = d.real, d.imag
-        R = visible_radius(self.decimals)
-        while max(abs(x), abs(y)) > R:
-            x, y, level = L(x), L(y), level + 1
-        r = lambda v: round(W(v), self.decimals)
-        return Reading(level, r(x), r(y), self.decimals)
+    def coord(self, z: complex) -> tuple[float, float]:
+        d = (complex(z) - self.anchor) / self.scale
+        return s(d.real), s(d.imag)
+
+    def read(self, z: complex) -> Reading:
+        a, b = self.coord(z)
+        return Reading(round(W(a), self.decimals), round(W(b), self.decimals), self.decimals)
+
+    def read_towered(self, r: float, height: int) -> float:
+        """Window value of the positive real exp^height(r), r > 0, without
+        computing it (it may be far past float range): s = height + sigma(r)."""
+        if r <= 0:
+            raise ValueError("needs r > 0")
+        return round(W(height + sigma(r)), self.decimals)
 
     def expand(self, reading: Reading) -> complex:
-        """Back to a value (to the reading's resolution). Overflows to inf when
-        the value is beyond float range; the reading itself never does."""
-        x, y = W_inv(reading.w_re), W_inv(reading.w_im)
-        for _ in range(reading.level):
-            x, y = E(x), E(y)
-        return complex(x, y) * self.scale + self.anchor
+        """Back to a value, to the reading's resolution."""
+        d = complex(s_inv(W_inv(reading.w_re)), s_inv(W_inv(reading.w_im)))
+        return d * self.scale + self.anchor
