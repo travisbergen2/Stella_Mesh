@@ -8,8 +8,8 @@ One cycle, for B independent series at once (torch, CPU or GPU):
 
   perspective  anchor a_t ("today") and scale c_t (the system's spread);
   expectation  e_t: where the observer expects the next value to read in the
-               current window (default: (2,2), i.e. "today stays today";
-               a model plugs in here);
+               current window (default: (2,2), "today stays today";
+               OptimisticExpectation: hope where unsure; a model plugs in here);
   observation  z_{t+1} read in the CURRENT window: w = W(s((z - a_t) / c_t));
                surprise = w - e_t (window units, per coordinate);
   action       the window selects: a_{t+1} = z_{t+1} (the new today is 0.00),
@@ -87,6 +87,8 @@ class Cycle:
         move = torch.linalg.vector_norm(z_next - state.anchor, dim=1)
         scale = ((1 - self.alpha) * state.scale + self.alpha * move).clamp_min(self.min_scale)
         new = State(anchor=z_next, scale=scale)                 # action -> new perspective
+        if hasattr(self.expect, "update"):
+            self.expect.update(w, e)
         return new, w, e, surprise
 
     def run(self, z: torch.Tensor, scale0: Optional[torch.Tensor] = None):
@@ -100,3 +102,55 @@ class Cycle:
             st, w, e, sp = self.step(st, z[t])
             ws.append(w); es.append(e); ss.append(sp)
         return torch.stack(ws), torch.stack(es), torch.stack(ss)
+
+
+DIGITS = torch.tensor([(a, b) for a in (-1, 0, 1) for b in (-1, 0, 1)])   # 9 cells, index 4 = (0,0)
+
+
+class OptimisticExpectation:
+    """Optimism under uncertainty ("hope where unsure"), Travis 2026-12-13.
+
+    Options: the 9 window points (2 + delta*d1, 2 + delta*d2), d in {-1,0,1}
+    (one balanced-ternary step per coordinate; delta = 1 is one scale step,
+    W(s(+-1)) = 2 +- 1).  Context: the cell the last reading landed in.
+    Each cycle it picks, for its context,
+        argmax  mean_reward + beta * sqrt(log(1 + n_context) / n_option),
+    with never-tried options scoring +inf (so they are tried first).  Reward
+    is minus the surprise distance |w - e|.  It learns only from the option it
+    picked; the other options are not updated that cycle.  The bonus depends
+    only on counts, never on direction, so there is no up/down lean.
+    Exact ties are broken at random (seeded).
+    """
+
+    def __init__(self, batch: int, beta: float = 1.0, delta: float = 1.0, seed: int = 0,
+                 dtype=torch.float64, device=None):
+        self.beta, self.delta = beta, delta
+        self.options = 2.0 + delta * DIGITS.to(dtype=dtype, device=device)       # [9,2]
+        self.N = torch.zeros(batch, 9, 9, dtype=dtype, device=device)
+        self.R = torch.zeros(batch, 9, 9, dtype=dtype, device=device)
+        self.ctx = torch.full((batch,), 4, dtype=torch.long, device=device)
+        self.choice = torch.full((batch,), 4, dtype=torch.long, device=device)
+        self.gen = torch.Generator(device=device or "cpu").manual_seed(seed)
+
+    def scores(self) -> torch.Tensor:
+        b = torch.arange(self.N.shape[0], device=self.N.device)
+        N, R = self.N[b, self.ctx], self.R[b, self.ctx]                           # [B,9]
+        n_ctx = N.sum(1, keepdim=True)
+        mean = torch.where(N > 0, R / N.clamp_min(1), torch.zeros_like(R))
+        bonus = self.beta * torch.sqrt(torch.log1p(n_ctx) / N.clamp_min(1))
+        return torch.where(N > 0, mean + bonus, torch.full_like(R, float("inf")))
+
+    def __call__(self, state: State) -> torch.Tensor:
+        sc = self.scores()
+        top = sc == sc.max(1, keepdim=True).values
+        noise = torch.rand(sc.shape, generator=self.gen, dtype=sc.dtype, device=sc.device)
+        self.choice = torch.where(top, noise, torch.full_like(noise, -1.0)).argmax(1)
+        return self.options[self.choice]
+
+    def update(self, w: torch.Tensor, e: torch.Tensor) -> None:
+        b = torch.arange(w.shape[0], device=w.device)
+        reward = -torch.linalg.vector_norm(w - e, dim=1)
+        self.N[b, self.ctx, self.choice] += 1
+        self.R[b, self.ctx, self.choice] += reward
+        d = torch.round((w - 2.0) / self.delta).clamp(-1, 1).long()             # new context
+        self.ctx = (d[:, 0] + 1) * 3 + (d[:, 1] + 1)
