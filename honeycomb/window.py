@@ -109,28 +109,48 @@ class Reading:
         return f"({f.format(self.w_re)}, {f.format(self.w_im)})"
 
 
+def U(x: float) -> float:
+    """Label-free window coordinate in (-1, 1): today is 0."""
+    return (2.0 / math.pi) * math.atan(x)
+
+
 @dataclass(frozen=True)
 class Observer:
-    anchor: complex = 0j      # "today": read as (2,2), label 0.00
+    """Labels are choices (Travis, 2026-12-14): `centre` is what "today" is
+    called, `half_width` how wide the window is drawn, `decimals` the
+    resolution shown.  Defaults: today = 2 in the window 0-4, 2 decimals."""
+    anchor: complex = 0j      # "today"
     scale: float = 1.0        # set by the whole system (e.g. its spread)
     decimals: int = 2
+    centre: float = CENTRE
+    half_width: float = 2.0
 
     def coord(self, z: complex) -> tuple[float, float]:
         d = (complex(z) - self.anchor) / self.scale
         return s(d.real), s(d.imag)
 
+    def label(self, u: float) -> float:
+        return round(self.centre + self.half_width * u, self.decimals)
+
+    def unlabel(self, w: float) -> float:
+        u = (w - self.centre) / self.half_width
+        if not -1.0 < u < 1.0:
+            raise ValueError("window value must be inside the window")
+        return u
+
     def read(self, z: complex) -> Reading:
         a, b = self.coord(z)
-        return Reading(round(W(a), self.decimals), round(W(b), self.decimals), self.decimals)
+        return Reading(self.label(U(a)), self.label(U(b)), self.decimals)
 
     def read_towered(self, r: float, height: int) -> float:
         """Window value of the positive real exp^height(r), r > 0, without
         computing it (it may be far past float range): s = height + sigma(r)."""
         if r <= 0:
             raise ValueError("needs r > 0")
-        return round(W(height + sigma(r)), self.decimals)
+        return self.label(U(height + sigma(r)))
 
     def expand(self, reading: Reading) -> complex:
         """Back to a value, to the reading's resolution."""
-        d = complex(s_inv(W_inv(reading.w_re)), s_inv(W_inv(reading.w_im)))
+        to_s = lambda w: s_inv(math.tan(math.pi / 2 * self.unlabel(w)))
+        d = complex(to_s(reading.w_re), to_s(reading.w_im))
         return d * self.scale + self.anchor

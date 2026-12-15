@@ -86,3 +86,18 @@ def test_towers_past_float_range_still_read():
     assert obs.read_towered(2.0, 2) == round(W(s(math.exp(math.exp(2.0)))), 6)
     vals = [obs.read_towered(2.0, h) for h in range(0, 60)]
     assert vals == sorted(vals)
+
+
+def test_observer_labels_are_choices():
+    rng = random.Random(9)
+    labelled = [Observer(decimals=9), Observer(decimals=9, centre=0.0, half_width=1.0),
+                Observer(decimals=9, centre=100.0, half_width=50.0)]
+    for _ in range(300):
+        z = complex(rng.uniform(-1e4, 1e4), rng.uniform(-10, 10))
+        us = [(o.unlabel(o.read(z).w_re), o.unlabel(o.read(z).w_im)) for o in labelled]
+        for o, u in zip(labelled[1:], us[1:]):
+            tol = 10 ** -9 / min(o.half_width, 2.0)
+            assert u[0] == pytest.approx(us[0][0], abs=tol) and u[1] == pytest.approx(us[0][1], abs=tol)
+    o = Observer(anchor=5 + 5j, centre=0.0, half_width=1.0)
+    assert o.read(5 + 5j).label() == "(0.00, 0.00)"                 # today labelled 0.00
+    assert Observer(anchor=5 + 5j).read(5 + 5j).label() == "(2.00, 2.00)"   # same today labelled 2.00

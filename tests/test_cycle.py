@@ -119,3 +119,44 @@ def test_exploration_fades_with_experience():
         greedy.append((opt.choice == best).double().mean().item())
     early, late = sum(greedy[:100]) / 100, sum(greedy[-100:]) / 100
     assert late > early
+
+
+from honeycomb.cycle import Labelling
+
+LABELLINGS = [Labelling(), Labelling(centre=0.5, half_width=0.5), Labelling(centre=0.0, half_width=1.0),
+              Labelling(centre=-7.0, half_width=1000.0, decimals=3), Labelling(centre=2.0, half_width=2.0, decimals=2)]
+
+
+def test_relabelling_changes_no_internal_choice():
+    """Where today is drawn, how wide the window is and how many decimals are
+    shown are labels: the observer's every choice and its internal surprise
+    are the same under each of them."""
+    T, B = 300, 64
+    z = walk(T, B, seed=7)
+    runs = []
+    for L in LABELLINGS:
+        opt = OptimisticExpectation(B, seed=8)
+        cyc = Cycle(expect=opt, labels=L)
+        st = cyc.start(z[0], torch.ones(B, dtype=F64))
+        choices, internal = [], []
+        for t in range(1, T):
+            st, w, e, sp = cyc.step(st, z[t])
+            choices.append(opt.choice.clone())
+            internal.append((sp / L.half_width).clone())
+        runs.append((torch.stack(choices), torch.stack(internal)))
+    base_c, base_s = runs[0]
+    for c, s_ in runs[1:]:
+        assert torch.equal(c, base_c)
+        torch.testing.assert_close(s_, base_s, rtol=0, atol=1e-12)
+
+
+def test_labels_only_move_and_stretch_the_drawing():
+    z = walk(100, 8, seed=9)
+    A, Bl = Labelling(), Labelling(centre=-3.0, half_width=0.25)
+    wa, ea, _ = Cycle(expect=OptimisticExpectation(8, seed=1), labels=A).run(z)
+    wb, eb, _ = Cycle(expect=OptimisticExpectation(8, seed=1), labels=Bl).run(z)
+    torch.testing.assert_close(A.remove(wa), Bl.remove(wb), rtol=0, atol=1e-12)
+    torch.testing.assert_close(A.remove(ea), Bl.remove(eb), rtol=0, atol=1e-12)
+    st = Cycle(labels=Bl).start(z[0], torch.ones(8, dtype=F64))
+    _, w, _, _ = Cycle(labels=Bl).step(st, z[0])
+    assert torch.all(w == -3.0)                                    # "today" carries the chosen label

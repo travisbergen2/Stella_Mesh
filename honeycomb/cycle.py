@@ -22,6 +22,13 @@ starting scale) by c > 0, leaves every reading and every surprise unchanged,
 so the observer never sees the level or size of the data, only its own window;
 negating a series reflects readings about 2.
 
+Labels (Travis, 2026-12-14: "0.00 is a choice ... it's a resolution choice"):
+the cycle works only in label-free internal units u = (2/pi) arctan(s) in
+(-1, 1), u = 0 being "today".  Where today is drawn, how wide the window is
+and how many decimals are shown are a `Labelling` applied to the outputs only.
+Every internal choice, and the surprise in internal units, is unchanged by
+relabelling (tested).  The default labelling is today at 2, window 0-4.
+
 The scale coordinate s is the seamless one from honeycomb.window; here it is
 unrolled to a fixed number of log steps so it runs as plain tensor ops
 (SIGMA_STEPS = 6 covers every float64 value, since sigma(1.8e308) < 5).
@@ -52,11 +59,34 @@ def s_t(x: torch.Tensor) -> torch.Tensor:
     return torch.sign(x) * sigma_t(x.abs())
 
 
+def U_t(x: torch.Tensor) -> torch.Tensor:
+    """Label-free internal window coordinate in (-1, 1); U(0) = 0, U(+-1) = +-1/2."""
+    return (2.0 / math.pi) * torch.atan(x)
+
+
 def W_t(x: torch.Tensor) -> torch.Tensor:
-    return 2.0 + FOUR_OVER_PI * torch.atan(x)
+    """Default-labelled window (today at 2, window 0-4)."""
+    return DEFAULT_LABELS.apply(U_t(x))
 
 
-Expectation = Callable[["State"], torch.Tensor]   # returns [B, 2] window coords
+@dataclass(frozen=True)
+class Labelling:
+    """How internal units are written down: a pure display choice."""
+    centre: float = 2.0        # label of "today"
+    half_width: float = 2.0    # window = (centre - half_width, centre + half_width)
+    decimals: Optional[int] = None
+
+    def apply(self, u: torch.Tensor) -> torch.Tensor:
+        w = self.centre + self.half_width * u
+        return torch.round(w, decimals=self.decimals) if self.decimals is not None else w
+
+    def remove(self, w: torch.Tensor) -> torch.Tensor:
+        return (w - self.centre) / self.half_width
+
+
+DEFAULT_LABELS = Labelling()
+
+Expectation = Callable[["State"], torch.Tensor]   # returns [B, 2] internal units
 
 
 @dataclass
@@ -66,8 +96,8 @@ class State:
 
 
 def persistence(state: State) -> torch.Tensor:
-    """Default expectation: the next today reads as today, (2, 2)."""
-    return torch.full_like(state.anchor, 2.0)
+    """Default expectation: the next today reads as today (u = 0)."""
+    return torch.zeros_like(state.anchor)
 
 
 @dataclass
@@ -75,24 +105,31 @@ class Cycle:
     alpha: float = 0.1          # how fast the window's scale follows the system
     min_scale: float = 1e-12
     expect: Expectation = persistence
+    labels: Labelling = DEFAULT_LABELS
 
     def start(self, z0: torch.Tensor, scale0: torch.Tensor) -> State:
         return State(anchor=z0.clone(), scale=scale0.clone())
 
-    def step(self, state: State, z_next: torch.Tensor):
+    def step_internal(self, state: State, z_next: torch.Tensor):
+        """One cycle in label-free units: (new state, reading u, expectation e_u)."""
         e = self.expect(state)                                  # expectation
         d = (z_next - state.anchor) / state.scale[:, None]
-        w = W_t(s_t(d))                                         # reading in current window
-        surprise = w - e
+        u = U_t(s_t(d))                                         # reading in current window
         move = torch.linalg.vector_norm(z_next - state.anchor, dim=1)
         scale = ((1 - self.alpha) * state.scale + self.alpha * move).clamp_min(self.min_scale)
         new = State(anchor=z_next, scale=scale)                 # action -> new perspective
         if hasattr(self.expect, "update"):
-            self.expect.update(w, e)
-        return new, w, e, surprise
+            self.expect.update(u, e)
+        return new, u, e
+
+    def step(self, state: State, z_next: torch.Tensor):
+        """One cycle, outputs written in this cycle's labelling."""
+        new, u, e = self.step_internal(state, z_next)
+        L = self.labels
+        return new, L.apply(u), L.apply(e), L.half_width * (u - e)
 
     def run(self, z: torch.Tensor, scale0: Optional[torch.Tensor] = None):
-        """z: [T, B, 2]. Returns readings, expectations, surprises: [T-1, B, 2]."""
+        """z: [T, B, 2]. Returns labelled readings, expectations, surprises: [T-1, B, 2]."""
         T, B, _ = z.shape
         if scale0 is None:
             scale0 = torch.ones(B, dtype=z.dtype, device=z.device)
@@ -110,9 +147,11 @@ DIGITS = torch.tensor([(a, b) for a in (-1, 0, 1) for b in (-1, 0, 1)])   # 9 ce
 class OptimisticExpectation:
     """Optimism under uncertainty ("hope where unsure"), Travis 2026-12-13.
 
-    Options: the 9 window points (2 + delta*d1, 2 + delta*d2), d in {-1,0,1}
-    (one balanced-ternary step per coordinate; delta = 1 is one scale step,
-    W(s(+-1)) = 2 +- 1).  Context: the cell the last reading landed in.
+    Options: the 9 internal points (d1, d2) * STEP, d in {-1,0,1}, STEP = 1/2 =
+    U(s = 1): one balanced-ternary step of one scale unit per coordinate
+    (drawn as 2 +- 1 in the default labelling).  Context: the option cell the
+    last reading landed in.  Everything here is in label-free units, so beta
+    means the same thing under every labelling.
     Each cycle it picks, for its context,
         argmax  mean_reward + beta * sqrt(log(1 + n_context) / n_option),
     with never-tried options scoring +inf (so they are tried first).  Reward
@@ -122,10 +161,12 @@ class OptimisticExpectation:
     Exact ties are broken at random (seeded).
     """
 
-    def __init__(self, batch: int, beta: float = 1.0, delta: float = 1.0, seed: int = 0,
+    STEP = 0.5
+
+    def __init__(self, batch: int, beta: float = 0.5, seed: int = 0,
                  dtype=torch.float64, device=None):
-        self.beta, self.delta = beta, delta
-        self.options = 2.0 + delta * DIGITS.to(dtype=dtype, device=device)       # [9,2]
+        self.beta = beta
+        self.options = self.STEP * DIGITS.to(dtype=dtype, device=device)         # [9,2]
         self.N = torch.zeros(batch, 9, 9, dtype=dtype, device=device)
         self.R = torch.zeros(batch, 9, 9, dtype=dtype, device=device)
         self.ctx = torch.full((batch,), 4, dtype=torch.long, device=device)
@@ -152,5 +193,5 @@ class OptimisticExpectation:
         reward = -torch.linalg.vector_norm(w - e, dim=1)
         self.N[b, self.ctx, self.choice] += 1
         self.R[b, self.ctx, self.choice] += reward
-        d = torch.round((w - 2.0) / self.delta).clamp(-1, 1).long()             # new context
+        d = torch.round(w / self.STEP).clamp(-1, 1).long()                      # new context
         self.ctx = (d[:, 0] + 1) * 3 + (d[:, 1] + 1)
